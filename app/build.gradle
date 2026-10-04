@@ -3,16 +3,28 @@ plugins {
     id 'org.jetbrains.kotlin.android'
 }
 
+// Private local configuration; credential values never belong in Gradle/source files.
+def uploadSigningPropertiesFile = rootProject.file('.local-upload-signing/upload-signing.properties')
+def uploadSigningProperties = new Properties()
+if (uploadSigningPropertiesFile.isFile()) {
+    uploadSigningPropertiesFile.withInputStream { uploadSigningProperties.load(it) }
+}
+def uploadStoreFile = uploadSigningProperties.getProperty('storeFile')
+def uploadPasswordFile = uploadSigningProperties.getProperty('passwordFile')
+def uploadKeyAlias = uploadSigningProperties.getProperty('keyAlias')
+def uploadSigningConfigured = uploadStoreFile && uploadPasswordFile && uploadKeyAlias &&
+        rootProject.file(uploadStoreFile).isFile() && rootProject.file(uploadPasswordFile).isFile()
+
 android {
     namespace 'rew.lightgames.sudoku2'
-    compileSdk 33
+    compileSdk 36
 
     defaultConfig {
-        applicationId 'rew.lightgames.sudoku2'
+        applicationId 'rew.lightgames.zensudoku'
         minSdk 24
-        targetSdk 33
-        versionCode 3
-        versionName "1.1"
+        targetSdk 36
+        versionCode 1
+        versionName "1.0"
 
         testInstrumentationRunner "androidx.test.runner.AndroidJUnitRunner"
         vectorDrawables {
@@ -20,12 +32,29 @@ android {
         }
     }
 
+    signingConfigs {
+        if (uploadSigningConfigured) {
+            upload {
+                storeFile rootProject.file(uploadStoreFile)
+                storePassword rootProject.file(uploadPasswordFile).readLines('UTF-8').first()
+                keyAlias uploadKeyAlias
+                keyPassword rootProject.file(uploadPasswordFile).readLines('UTF-8').first()
+                storeType 'PKCS12'
+            }
+        }
+    }
     buildTypes {
         release {
             minifyEnabled false
             proguardFiles getDefaultProguardFile('proguard-android-optimize.txt'), 'proguard-rules.pro'
-            signingConfig signingConfigs.debug
+            // New listing: this is the local UPLOAD key, not Google's app-signing key.
+            if (uploadSigningConfigured) {
+                signingConfig signingConfigs.upload
+            }
         }
+    }
+    buildFeatures {
+        buildConfig true
     }
     compileOptions {
         sourceCompatibility JavaVersion.VERSION_1_8
@@ -33,12 +62,6 @@ android {
     }
     kotlinOptions {
         jvmTarget = '1.8'
-    }
-    buildFeatures {
-        compose true
-    }
-    composeOptions {
-        kotlinCompilerExtensionVersion '1.4.7'
     }
     packagingOptions {
         resources {
@@ -48,39 +71,42 @@ android {
 }
 
 dependencies {
-    implementation "androidx.multidex:multidex:2.0.1"
-    implementation 'com.google.android.gms:play-services-ads:22.0.0'
-    implementation 'androidx.appcompat:appcompat:1.6.1'
-    implementation 'androidx.core:core-ktx:1.10.1'
-    implementation 'androidx.lifecycle:lifecycle-runtime-ktx:2.6.1'
-    implementation 'androidx.activity:activity-compose:1.7.1'
-    implementation platform('androidx.compose:compose-bom:2023.05.01')
-    implementation 'androidx.compose.ui:ui'
-    implementation 'androidx.compose.ui:ui-graphics'
-    implementation 'androidx.compose.ui:ui-tooling-preview'
-    implementation 'androidx.compose.material3:material3'
-    implementation 'androidx.lifecycle:lifecycle-viewmodel-ktx:2.6.1'
-    implementation 'androidx.activity:activity-ktx:1.7.1'
-    implementation 'androidx.constraintlayout:constraintlayout:2.1.4'
+    implementation 'com.google.android.gms:play-services-ads:24.3.0'
+    implementation 'com.google.android.ump:user-messaging-platform:4.0.0'
+    implementation 'androidx.appcompat:appcompat:1.7.1'
+    implementation 'androidx.core:core-ktx:1.17.0'
+    implementation 'androidx.lifecycle:lifecycle-runtime-ktx:2.11.0'
+    implementation 'androidx.lifecycle:lifecycle-viewmodel-ktx:2.11.0'
+    implementation 'androidx.activity:activity-ktx:1.13.0'
+    implementation 'androidx.constraintlayout:constraintlayout:2.2.1'
     implementation 'com.opencsv:opencsv:5.7.1'
-    implementation 'androidx.preference:preference:1.2.0'
-    implementation 'com.google.android.material:material:1.9.0'
-    implementation 'androidx.lifecycle:lifecycle-common-java8:2.6.1'
-    implementation 'androidx.lifecycle:lifecycle-process:2.6.1'
-    implementation 'androidx.navigation:navigation-fragment:2.5.3'
-    implementation 'com.google.android.gms:play-services-ads:22.0.0'
+    implementation 'androidx.preference:preference:1.2.1'
+    implementation 'com.google.android.material:material:1.13.0'
+    implementation 'androidx.lifecycle:lifecycle-common-java8:2.11.0'
+    implementation 'androidx.lifecycle:lifecycle-process:2.11.0'
+    implementation 'androidx.navigation:navigation-fragment:2.9.8'
     testImplementation 'junit:junit:4.13.2'
     androidTestImplementation 'androidx.test.ext:junit:1.1.5'
     androidTestImplementation 'androidx.test.espresso:espresso-core:3.5.1'
-    androidTestImplementation platform('androidx.compose:compose-bom:2023.05.01')
-    androidTestImplementation 'androidx.compose.ui:ui-test-junit4'
-    debugImplementation 'androidx.compose.ui:ui-tooling'
-    debugImplementation 'androidx.compose.ui:ui-test-manifest'
-    implementation "androidx.activity:activity-ktx:1.7.1"
-    implementation "androidx.fragment:fragment-ktx:1.5.7"
-    implementation 'org.jetbrains.kotlinx:kotlinx-coroutines-android:1.7.1'
-    implementation 'com.google.code.gson:gson:2.8.9'
-    implementation 'com.google.android.gms:play-services-ads:22.0.0'
+    implementation "androidx.fragment:fragment-ktx:1.8.9"
+    implementation 'org.jetbrains.kotlinx:kotlinx-coroutines-android:1.11.0'
+    implementation 'com.google.code.gson:gson:2.14.0'
+}
 
-
+// Fail before packaging a release if local upload credentials are unavailable.
+// Unit tests and lint remain runnable without possessing the private key.
+def verifyUploadSigning = tasks.register('verifyUploadSigning') {
+    doLast {
+        if (!uploadSigningConfigured) {
+            throw new GradleException('Release upload signing is not configured. See docs/release/UPLOAD-SIGNING.md; debug signing is never used for releases.')
+        }
+        if (android.buildTypes.release.signingConfig != android.signingConfigs.upload) {
+            throw new GradleException('Release must use the configured upload signing key.')
+        }
+    }
+}
+tasks.configureEach {
+    if (name in ['packageRelease', 'packageReleaseBundle', 'signReleaseBundle', 'bundleRelease', 'assembleRelease']) {
+        dependsOn verifyUploadSigning
+    }
 }
